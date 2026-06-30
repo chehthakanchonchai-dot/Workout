@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <!-- ตั้งค่า Viewport ให้เหมือนแอป (ห้ามซูม) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0, viewport-fit=cover">
+    <title>My Workout</title>
+    
+    <!-- ตั้งค่าให้รองรับการติดตั้งเป็นแอป (PWA & iOS Meta Tags) -->
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="My Workout">
+    <meta name="theme-color" content="#3B82F6">
+    
+    <!-- ไอคอนแอป (ดึงมาจากเว็บชั่วคราว คุณสามารถเปลี่ยน URL เป็นรูปลิงก์ของคุณเองได้) -->
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/2964/2964514.png">
+
+    <script>
+        // สร้างไฟล์ Manifest อัตโนมัติเพื่อให้ระบบมือถือมองว่าเป็นแอป
+        const manifest = {
+            "name": "My Workout App",
+            "short_name": "Workout",
+            "start_url": ".",
+            "display": "standalone", // บังคับให้เปิดแบบเต็มจอ ไม่มีแถบเบราว์เซอร์
+            "background_color": "#F4F7FC",
+            "theme_color": "#3B82F6",
+            "icons": [{
+                "src": "https://cdn-icons-png.flaticon.com/512/2964/2964514.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any maskable"
+            }]
+        };
+        const manifestBlob = new Blob([JSON.stringify(manifest)], {type: 'application/json'});
+        const manifestUrl = URL.createObjectURL(manifestBlob);
+        const link = document.createElement('link');
+        link.rel = 'manifest';
+        link.href = manifestUrl;
+        document.head.appendChild(link);
+
+        // ป้องกันการซูมด้วยนิ้ว (Pinch to zoom) บน iOS
+        document.addEventListener('touchmove', function(event) {
+            if (event.scale !== 1 || event.touches.length > 1) {
+                event.preventDefault();
+            }
+        }, { passive: false });
+
+        // ป้องกันการดับเบิ้ลแท็บเพื่อซูม (Double tap to zoom) บน iOS
+        let lastTouchEnd = 0;
+        document.addEventListener('touchend', function(event) {
+            const now = (new Date()).getTime();
+            if (now - lastTouchEnd <= 300) {
+                event.preventDefault();
+            }
+            lastTouchEnd = now;
+        }, { passive: false });
+    </script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            blue: '#3B82F6',
+                            light: '#F4F7FC',
+                            textDark: '#1E293B',
+                            textGray: '#94A3B8',
+                            red: '#EF4444'
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Kanit', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Google Fonts (Kanit for Thai) -->
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body {
+            background-color: #F4F7FC;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+            overscroll-behavior-y: none;
+        }
+        
+        /* Hide scrollbar for horizontal scroll */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- Data ---
+        const initialWorkoutData = [
+            { id: 0, dayLabel: 'อา', title: '', subtitle: '', moves: [] },
+            { id: 1, dayLabel: 'จ', title: '', subtitle: '', moves: [] },
+            { id: 2, dayLabel: 'อ', title: '', subtitle: '', moves: [] },
+            { id: 3, dayLabel: 'พ', title: '', subtitle: '', moves: [] },
+            { id: 4, dayLabel: 'พฤ', title: '', subtitle: '', moves: [] },
+            { id: 5, dayLabel: 'ศ', title: '', subtitle: '', moves: [] },
+            { id: 6, dayLabel: 'ส', title: '', subtitle: '', moves: [] }
+        ];
+
+        // --- Icons Components ---
+        const ActivityIcon = () => (
+            <svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6 text-brand-blue" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>
+            </svg>
+        );
+        const DumbbellIcon = ({ active }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" className={`w-6 h-6 ${active ? 'text-brand-blue' : 'text-gray-400'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14.4 14.4 9.6 9.6"/>
+                <path d="M18.657 21.485a2 2 0 1 1-2.829-2.828l-1.767 1.768a2 2 0 1 1-2.829-2.829l6.364-6.364a2 2 0 1 1 2.829 2.829l-1.768 1.767a2 2 0 1 1 2.828 2.829z"/>
+                <path d="m21.5 21.5-1.4-1.4"/>
+                <path d="M3.9 3.9 2.5 2.5"/>
+                <path d="M6.404 2.757a2 2 0 1 0-2.829 2.828l1.768-1.767a2 2 0 1 0 2.829 2.828L1.808 13.01a2 2 0 1 0-2.829-2.829l1.767-1.768a2 2 0 1 0 2.829-2.829z"/>
+            </svg>
+        );
+        const CheckIcon = () => (
+            <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20 6 9 17l-5-5"/>
+            </svg>
+        );
+        const PlusIcon = () => (
+            <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 5v14M5 12h14"/>
+            </svg>
+        );
+        const EditIcon = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" className={className || "w-5 h-5 text-gray-400 hover:text-brand-blue transition-colors"} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>
+            </svg>
+        );
+        const ArrowLeftIcon = () => (
+            <svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6 text-brand-textDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m15 18-6-6 6-6"/>
+            </svg>
+        );
+        const TrashIcon = () => (
+            <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5 text-brand-red" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>
+            </svg>
+        );
+
+        // --- Main App Component ---
+        function App() {
+            // Main State
+            const [workoutData, setWorkoutData] = useState(initialWorkoutData);
+            const [selectedDayId, setSelectedDayId] = useState(new Date().getDay());
+            const [completedMoves, setCompletedMoves] = useState({});
+            const [activeTab, setActiveTab] = useState('workout');
+            const [view, setView] = useState('main'); // 'main' or 'edit'
+            const [isSaving, setIsSaving] = useState(false);
+            const [isLoadingData, setIsLoadingData] = useState(true);
+
+            // ดึงข้อมูลจาก Sheet เมื่อเปิดเว็บครั้งแรก
+            useEffect(() => {
+                const loadData = async () => {
+                    try {
+                        const scriptURL = 'https://script.google.com/macros/s/AKfycbwoW7cbCfVvUVDesfVanpF4Kce2c6l7EPpvMbiEd4f1zEi47E7u_5i5u_xTTWxz_h49/exec';
+                        const response = await fetch(scriptURL + '?action=loadAll');
+                        const result = await response.json();
+                        
+                        if (result.status === 'success' && result.data) {
+                            setWorkoutData(result.data);
+                        }
+                    } catch (error) {
+                        console.error("เกิดข้อผิดพลาดในการดึงข้อมูล:", error);
+                    } finally {
+                        setIsLoadingData(false);
+                    }
+                };
+
+                loadData();
+            }, []);
+
+            // Edit State
+            const [editData, setEditData] = useState(null);
+            const [newMoveName, setNewMoveName] = useState('');
+            const [newMoveDetail, setNewMoveDetail] = useState('');
+            const [newMoveWeight, setNewMoveWeight] = useState('');
+            const [editingMoveIndex, setEditingMoveIndex] = useState(null);
+
+            // Get current day data
+            const currentPlan = workoutData.find(d => d.id === selectedDayId);
+            
+            if (!currentPlan) return <div className="min-h-screen bg-brand-light flex justify-center items-center font-sans"><p>Loading...</p></div>;
+
+            // --- Main View Functions ---
+            const calculateProgress = () => {
+                if (!currentPlan || currentPlan.moves.length === 0) return 0;
+                let completedCount = 0;
+                currentPlan.moves.forEach((_, index) => {
+                    if (completedMoves[`${selectedDayId}-${index}`]) completedCount++;
+                });
+                return Math.round((completedCount / currentPlan.moves.length) * 100);
+            };
+
+            const toggleMove = (moveIndex) => {
+                const key = `${selectedDayId}-${moveIndex}`;
+                setCompletedMoves(prev => ({ ...prev, [key]: !prev[key] }));
+            };
+
+            const startEditing = () => {
+                setEditData({
+                    ...currentPlan,
+                    moves: [...currentPlan.moves] // Deep copy moves array
+                });
+                setNewMoveName('');
+                setNewMoveDetail('');
+                setNewMoveWeight('');
+                setEditingMoveIndex(null);
+                setView('edit');
+            };
+
+            // --- Edit View Functions ---
+            const handleSaveMoveToEdit = () => {
+                if (!newMoveName.trim()) return;
+
+                if (editingMoveIndex !== null) {
+                    setEditData(prev => {
+                        const updatedMoves = [...prev.moves];
+                        updatedMoves[editingMoveIndex] = { name: newMoveName, detail: newMoveDetail || 'ไม่ได้ระบุรายละเอียด', weight: newMoveWeight };
+                        return { ...prev, moves: updatedMoves };
+                    });
+                    setEditingMoveIndex(null);
+                } else {
+                    setEditData(prev => ({
+                        ...prev,
+                        moves: [...prev.moves, { name: newMoveName, detail: newMoveDetail || 'ไม่ได้ระบุรายละเอียด', weight: newMoveWeight }]
+                    }));
+                }
+                setNewMoveName('');
+                setNewMoveDetail('');
+                setNewMoveWeight('');
+            };
+
+            const handleEditMoveClick = (index, move) => {
+                setEditingMoveIndex(index);
+                setNewMoveName(move.name);
+                setNewMoveDetail(move.detail);
+                setNewMoveWeight(move.weight || '');
+            };
+
+            const handleCancelEditMove = () => {
+                setEditingMoveIndex(null);
+                setNewMoveName('');
+                setNewMoveDetail('');
+                setNewMoveWeight('');
+            };
+
+            const handleRemoveMoveFromEdit = (indexToRemove) => {
+                if (editingMoveIndex === indexToRemove) {
+                    handleCancelEditMove();
+                } else if (editingMoveIndex !== null && indexToRemove < editingMoveIndex) {
+                    setEditingMoveIndex(editingMoveIndex - 1);
+                }
+                setEditData(prev => ({
+                    ...prev,
+                    moves: prev.moves.filter((_, idx) => idx !== indexToRemove)
+                }));
+            };
+
+            const handleSaveEdit = async () => {
+                const updatedData = [...workoutData];
+                const dayIndex = updatedData.findIndex(d => d.id === selectedDayId);
+                updatedData[dayIndex] = editData;
+                setWorkoutData(updatedData);
+                setView('main');
+
+                setIsSaving(true);
+                try {
+                    const scriptURL = 'https://script.google.com/macros/s/AKfycbwoW7cbCfVvUVDesfVanpF4Kce2c6l7EPpvMbiEd4f1zEi47E7u_5i5u_xTTWxz_h49/exec';
+                    const payload = {
+                        action: 'saveDay',
+                        data: editData
+                    };
+
+                    await fetch(scriptURL, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'text/plain;charset=utf-8', 
+                        },
+                        body: JSON.stringify(payload)
+                    });
+                } catch (error) {
+                    console.error("เกิดข้อผิดพลาดในการบันทึกข้อมูล:", error);
+                } finally {
+                    setIsSaving(false);
+                }
+            };
+
+            // --- Render Loading View ---
+            if (isLoadingData) {
+                return (
+                    <div className="min-h-screen bg-brand-light flex flex-col justify-center items-center font-sans pb-10">
+                        <svg className="animate-spin h-10 w-10 text-brand-blue mb-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        <p className="text-brand-textDark font-bold text-lg animate-pulse">กำลังซิงค์ข้อมูลจาก Google Sheets...</p>
+                    </div>
+                );
+            }
+
+            // --- Render Edit View ---
+            if (view === 'edit' && editData) {
+                return (
+                    <div className="min-h-screen bg-brand-light flex justify-center font-sans pb-10 relative">
+                        <div className="w-full max-w-md bg-brand-light min-h-screen relative shadow-2xl shadow-gray-200">
+                            
+                            {/* Edit Header */}
+                            <header className="bg-white px-4 py-4 flex justify-between items-center shadow-sm sticky top-0 z-50">
+                                <button onClick={() => setView('main')} className="p-2 -ml-2 rounded-full hover:bg-gray-100 active:scale-95 transition-all">
+                                    <ArrowLeftIcon />
+                                </button>
+                                <h1 className="text-lg font-bold text-brand-textDark">
+                                    แก้ไขแผนวัน{editData.dayLabel === 'อา' ? 'อาทิตย์' : 
+                                               editData.dayLabel === 'จ' ? 'จันทร์' : 
+                                               editData.dayLabel === 'อ' ? 'อังคาร' : 
+                                               editData.dayLabel === 'พ' ? 'พุธ' : 
+                                               editData.dayLabel === 'พฤ' ? 'พฤหัสบดี' : 
+                                               editData.dayLabel === 'ศ' ? 'ศุกร์' : 'เสาร์'}
+                                </h1>
+                                <button onClick={handleSaveEdit} className="text-brand-blue font-bold px-2 py-1 active:scale-95 transition-transform">
+                                    บันทึก
+                                </button>
+                            </header>
+
+                            <div className="px-6 py-6 space-y-6">
+                                {/* Title & Subtitle Edit */}
+                                <div className="bg-white rounded-[2rem] p-6 shadow-sm">
+                                    <label className="text-xs font-bold text-brand-blue tracking-widest block mb-2">ชื่อแผน (TITLE)</label>
+                                    <input 
+                                        type="text" 
+                                        className="w-full text-2xl font-extrabold text-brand-textDark bg-transparent border-b-2 border-gray-200 focus:border-brand-blue focus:outline-none mb-4 pb-2 transition-colors"
+                                        value={editData.title}
+                                        onChange={(e) => setEditData({...editData, title: e.target.value})}
+                                        placeholder="เช่น Push Day"
+                                    />
+
+                                    <label className="text-xs font-bold text-brand-blue tracking-widest block mb-2 mt-4">รายละเอียด (SUBTITLE)</label>
+                                    <input 
+                                        type="text" 
+                                        className="w-full text-base font-medium text-gray-500 bg-transparent border-b-2 border-gray-200 focus:border-brand-blue focus:outline-none pb-2 transition-colors"
+                                        value={editData.subtitle}
+                                        onChange={(e) => setEditData({...editData, subtitle: e.target.value})}
+                                        placeholder="เช่น อก ไหล่ หลังแขน"
+                                    />
+                                </div>
+
+                                {/* Manage Moves */}
+                                <div>
+                                    <h3 className="text-sm font-bold text-gray-400 tracking-widest mb-3 px-2">จัดการท่าออกกำลังกาย</h3>
+                                    
+                                    <div className="space-y-3 mb-6">
+                                        {editData.moves.length === 0 ? (
+                                            <div className="text-center py-6 text-gray-400 text-sm font-medium bg-white rounded-3xl border border-dashed border-gray-300">
+                                                ยังไม่มีท่าออกกำลังกาย
+                                            </div>
+                                        ) : (
+                                            editData.moves.map((move, index) => (
+                                                <div key={index} className={`bg-white rounded-2xl p-4 flex justify-between items-center shadow-sm ${editingMoveIndex === index ? 'ring-2 ring-brand-blue' : ''}`}>
+                                                    <div className="flex-1 pr-4">
+                                                        <h4 className="font-bold text-brand-textDark text-[15px]">{move.name}</h4>
+                                                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                                                            <p className="text-brand-blue font-semibold text-xs opacity-80">{move.detail}</p>
+                                                            {move.weight && (
+                                                                <span className="bg-red-50 text-brand-red px-2 py-0.5 rounded text-[10px] font-bold">
+                                                                    {move.weight}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex gap-2 flex-shrink-0">
+                                                        <button 
+                                                            onClick={() => handleEditMoveClick(index, move)}
+                                                            className="p-2 bg-blue-50 text-brand-blue rounded-full hover:bg-blue-100 active:scale-95 transition-all"
+                                                        >
+                                                            <EditIcon className="w-4 h-4" />
+                                                        </button>
+                                                        <button 
+                                                            onClick={() => handleRemoveMoveFromEdit(index)}
+                                                            className="p-2 bg-red-50 rounded-full hover:bg-red-100 active:scale-95 transition-all"
+                                                        >
+                                                            <TrashIcon />
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+
+                                    {/* Add New Move Form */}
+                                    <div className="bg-white rounded-[2rem] p-6 shadow-sm border border-brand-blue/10">
+                                        <h4 className="text-brand-blue text-sm font-bold mb-4 flex items-center gap-2">
+                                            {editingMoveIndex !== null ? <><EditIcon className="w-5 h-5"/> แก้ไขท่าออกกำลังกาย</> : <><PlusIcon /> เพิ่มท่าใหม่</>}
+                                        </h4>
+                                        <input 
+                                            type="text" 
+                                            placeholder="ชื่อท่าออกกำลังกาย..." 
+                                            className="w-full text-base font-bold text-brand-textDark bg-gray-50 rounded-xl px-4 py-3 focus:bg-white focus:ring-2 focus:ring-brand-blue/50 outline-none mb-3 transition-all"
+                                            value={newMoveName}
+                                            onChange={e => setNewMoveName(e.target.value)}
+                                        />
+                                        <input 
+                                            type="text" 
+                                            placeholder="รายละเอียด (เช่น 12 ครั้ง X 3 เซต)" 
+                                            className="w-full text-base font-medium text-gray-500 bg-gray-50 rounded-xl px-4 py-3 focus:bg-white focus:ring-2 focus:ring-brand-blue/50 outline-none mb-3 transition-all"
+                                            value={newMoveDetail}
+                                            onChange={e => setNewMoveDetail(e.target.value)}
+                                        />
+                                        <input 
+                                            type="text" 
+                                            placeholder="น้ำหนัก (เช่น 10 kg) *ไม่บังคับ" 
+                                            className="w-full text-base font-medium text-gray-500 bg-gray-50 rounded-xl px-4 py-3 focus:bg-white focus:ring-2 focus:ring-brand-blue/50 outline-none mb-4 transition-all"
+                                            value={newMoveWeight}
+                                            onChange={e => setNewMoveWeight(e.target.value)}
+                                        />
+                                        <div className="flex gap-2">
+                                            <button 
+                                                onClick={handleSaveMoveToEdit}
+                                                disabled={!newMoveName.trim()}
+                                                className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all ${
+                                                    newMoveName.trim() ? 'bg-brand-blue text-white active:scale-95 shadow-md shadow-blue-200' : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                }`}
+                                            >
+                                                {editingMoveIndex !== null ? 'บันทึกการแก้ไข' : 'เพิ่มลงในรายการ'}
+                                            </button>
+                                            {editingMoveIndex !== null && (
+                                                <button 
+                                                    onClick={handleCancelEditMove}
+                                                    className="py-3 px-4 rounded-xl font-bold text-sm bg-gray-100 text-gray-500 hover:bg-gray-200 active:scale-95 transition-all"
+                                                >
+                                                    ยกเลิก
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+                );
+            }
+
+            // --- Render Main View ---
+            const progress = calculateProgress();
+
+            return (
+                <div className="min-h-screen bg-brand-light flex justify-center font-sans pb-32 relative">
+                    <div className="w-full max-w-md bg-brand-light min-h-screen relative shadow-2xl shadow-gray-200">
+                        
+                        {/* Loading Overlay */}
+                        {isSaving && (
+                            <div className="absolute top-4 left-1/2 transform -translate-x-1/2 bg-brand-textDark text-white px-5 py-2.5 rounded-full text-xs font-bold shadow-xl z-[60] flex items-center gap-3">
+                                <svg className="animate-spin h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                </svg>
+                                กำลังบันทึกข้อมูลไปที่ Sheet...
+                            </div>
+                        )}
+
+                        {/* Header */}
+                        <header className="px-6 pt-10 pb-6 flex justify-between items-center">
+                            <div>
+                                <h1 className="text-3xl font-extrabold tracking-tight text-brand-textDark">
+                                    My <span className="text-brand-blue">Workout</span>
+                                </h1>
+                                <p className="text-xs font-bold text-gray-400 tracking-widest mt-1">
+                                    HOME EDITION
+                                </p>
+                            </div>
+                            <button 
+                                onClick={startEditing}
+                                className="bg-white p-3 px-4 rounded-2xl shadow-sm flex items-center gap-2 text-brand-blue font-bold text-sm hover:bg-blue-50 active:scale-95 transition-all"
+                            >
+                                <EditIcon className="w-5 h-5 text-brand-blue" /> แก้ไข
+                            </button>
+                        </header>
+
+                        {/* Day Selector */}
+                        <div className="px-6 mb-6">
+                            <div className="bg-white rounded-[2rem] p-2 flex justify-between items-center shadow-sm">
+                                {workoutData.map((day) => {
+                                    const isActive = selectedDayId === day.id;
+                                    return (
+                                        <button
+                                            key={day.id}
+                                            onClick={() => setSelectedDayId(day.id)}
+                                            className={`w-12 h-12 rounded-full flex items-center justify-center text-sm font-semibold transition-all duration-300 ${
+                                                isActive 
+                                                    ? 'bg-brand-blue text-white shadow-md shadow-blue-200 scale-110' 
+                                                    : 'text-gray-400 hover:bg-gray-50'
+                                            }`}
+                                        >
+                                            {day.dayLabel}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        {/* Current Plan Card */}
+                        <div className="px-6 mb-4">
+                            <div className="bg-white rounded-[2.5rem] p-8 shadow-sm relative overflow-hidden">
+                                <div className="mb-3">
+                                    <p className="text-brand-blue text-xs font-bold tracking-widest">CURRENT PLAN</p>
+                                </div>
+                                
+                                <h2 className={`text-4xl font-extrabold mb-1 ${currentPlan.title ? 'text-brand-textDark' : 'text-gray-300'}`}>
+                                    {currentPlan.title || 'ยังไม่มีชื่อแผน'}
+                                </h2>
+                                <p className={`font-medium mb-10 ${currentPlan.subtitle ? 'text-gray-500' : 'text-gray-300'}`}>
+                                    {currentPlan.subtitle || 'กดแก้ไขเพื่อเพิ่มข้อมูล'}
+                                </p>
+                                
+                                <div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <span className="text-gray-300 text-xs font-bold tracking-widest">PROGRESS</span>
+                                        <span className="text-brand-blue font-extrabold text-sm">{progress}%</span>
+                                    </div>
+                                    <div className="w-full h-3 bg-gray-100 rounded-full overflow-hidden">
+                                        <div 
+                                            className="h-full bg-brand-blue rounded-full transition-all duration-500 ease-out"
+                                            style={{ width: `${progress}%` }}
+                                        ></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* List of Moves Section */}
+                        <div className="px-6">
+                            <div className="flex items-center gap-4 mb-6">
+                                <h3 className="text-lg font-extrabold text-brand-textDark whitespace-nowrap">List of Moves</h3>
+                                <div className="h-px bg-gray-200 w-full rounded-full"></div>
+                            </div>
+
+                            <div className="flex flex-col gap-4">
+                                {currentPlan.moves.length === 0 ? (
+                                    <div className="text-center py-10 bg-white rounded-[2rem] shadow-sm border border-dashed border-gray-200">
+                                        <p className="text-gray-400 text-sm font-medium mb-3">ยังไม่มีรายการในวันนี้</p>
+                                    </div>
+                                ) : (
+                                    currentPlan.moves.map((move, index) => {
+                                        const isCompleted = !!completedMoves[`${selectedDayId}-${index}`];
+                                        return (
+                                            <div 
+                                                key={index} 
+                                                onClick={() => toggleMove(index)}
+                                                className="bg-white rounded-3xl p-5 flex items-center gap-5 shadow-sm cursor-pointer transition-transform active:scale-95"
+                                            >
+                                                {/* Checkbox */}
+                                                <div className={`w-12 h-12 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
+                                                    isCompleted 
+                                                        ? 'bg-brand-blue border-brand-blue' 
+                                                        : 'border-gray-100 bg-gray-50'
+                                                }`}>
+                                                    {isCompleted && <CheckIcon />}
+                                                </div>
+                                                
+                                                {/* Move Info */}
+                                                <div className="flex-1">
+                                                    <h4 className={`font-bold text-brand-textDark text-[15px] mb-1 transition-opacity ${isCompleted ? 'opacity-50 line-through' : ''}`}>
+                                                        {move.name}
+                                                    </h4>
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <div className="w-1.5 h-1.5 rounded-full bg-brand-blue opacity-60"></div>
+                                                        <p className="text-brand-blue font-semibold text-xs opacity-80">
+                                                            {move.detail}
+                                                        </p>
+                                                        {move.weight && (
+                                                            <span className="bg-red-50 text-brand-red px-2 py-0.5 rounded text-[10px] font-bold ml-1">
+                                                                {move.weight}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })
+                                )}
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
